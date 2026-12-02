@@ -495,13 +495,16 @@ class _PaseMensualState extends State<PaseMensual> {
 
 /// Elegir formato y meses. Devuelve `(meses: {"AAAA-MM", ...}, xlsx: true|false)` o `null` si se cancela.
 class DialogoExportar extends StatefulWidget {
-  const DialogoExportar({super.key, required this.diasPorMes, this.delGrupo = false});
+  const DialogoExportar({super.key, required this.diasPorMes, this.delGrupo = false, this.zip = false});
 
   /// "AAAA-MM" → días con pase, en orden.
   final Map<String, int> diasPorMes;
 
   /// Exportar todas las clases de un grupo (una tabla con totales por clase) en vez de una sola clase.
   final bool delGrupo;
+
+  /// Todo el grupo en un .zip: el resumen del grupo y el registro de cada clase.
+  final bool zip;
 
   @override
   State<DialogoExportar> createState() => _DialogoExportarState();
@@ -516,7 +519,11 @@ class _DialogoExportarState extends State<DialogoExportar> {
     final todos = _meses.length == widget.diasPorMes.length;
     final chico = Theme.of(context).textTheme.bodySmall;
     return AlertDialog(
-      title: Text(widget.delGrupo ? 'Exportar asistencia del grupo' : 'Exportar registro'),
+      title: Text(widget.zip
+          ? 'Descargar asistencias del grupo'
+          : widget.delGrupo
+              ? 'Exportar asistencia del grupo'
+              : 'Exportar registro'),
       content: SizedBox(
         width: 420,
         child: Column(
@@ -533,7 +540,10 @@ class _DialogoExportarState extends State<DialogoExportar> {
             ),
             const SizedBox(height: 8),
             Text(
-              widget.delGrupo
+              widget.zip
+                  ? 'Un .zip con el resumen del grupo y el registro de cada clase '
+                      '(${_xlsx ? 'una hoja por mes, con los colores de la app' : 'una tabla por clase'}).'
+                  : widget.delGrupo
                   ? 'Una fila por alumno con las asistencias, faltas y justificadas de cada clase y los '
                       'totales del grupo con su % de asistencia. Para el detalle día por día, exporta '
                       'la clase desde su vista mensual.'

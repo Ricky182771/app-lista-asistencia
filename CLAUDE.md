@@ -167,9 +167,13 @@ config/app                   versionActual, buildActual, buildMinimo (opcional),
   seguro porque lo que ya existe se omite).
 - **Resumen del día (admin):** primera pestaña del inicio del admin (`ResumenDia`, lógica en
   `lib/models/resumen_dia.dart`). Une todas las clases con los pases de un día (hoy por omisión, con
-  selector de fecha): "X de Y clases con pase", faltas del día, profes con clases y ningún pase, y la
-  lista de clases con filtro (Todas / Sin pase / Con pase) y por grupo. Tocar una clase abre su vista
-  mensual en solo consulta. **No hay horario**: una clase sin pase puede no haber tenido clase ese día,
+  selector de fecha): "X de Y clases con pase", faltas del día, profes con clases y ningún pase y una
+  tarjeta por grupo con clases (`gruposDelDia`: "4 de 6 clases con pase", faltas y, si tiene clases
+  resaltadas, el ícono de alerta con "2 sin pase"). Tocar un grupo muestra sus clases con el filtro
+  (Todas / Sin pase / Con pase); es un estado de `ResumenDia` (`_grupoId`), no otra ruta, para compartir
+  la fecha y la escucha de `pasesDeLaFecha`; el botón atrás de Android regresa a los grupos (`PopScope`).
+  Tocar una clase abre su vista mensual en solo consulta. Cada grupo tiene el botón de descarga del .zip
+  (ver "Descargar el grupo completo"). **No hay horario**: una clase sin pase puede no haber tenido clase ese día,
   así que solo se resalta (`resaltar`) si alguien más pasó lista ese día; en un día sin ningún pase
   (fin de semana, festivo) no se resalta nada. Solo lee (`todasLasClases` y `pasesDeLaFecha`).
 - **Inicio del admin:** tres pestañas (Resumen, Grupos y Usuarios). **Grupos**: importar CSV; cada grupo con sus alumnos y número de
@@ -203,6 +207,14 @@ config/app                   versionActual, buildActual, buildMinimo (opcional),
   (`RegistroGrupo`, `csvGrupo`, `xlsxGrupo` en `lib/models/exportar.dart`). No lleva una columna por día
   (para eso está el registro de cada clase). Una clase borrada no entra: sus pases se conservan pero ya no
   tienen materia.
+- **Descargar el grupo completo (.zip)** (botón de descarga de cada grupo en el Resumen del día y "Descargar
+  todo (.zip)" en la pantalla del grupo, solo admin; `descargarZipDelGrupo` en
+  `lib/screens/descargar_grupo.dart`): la misma consulta `pasesDelGrupo`, `DialogoExportar(zip: true)` y un
+  .zip (`zipDelGrupo` en `lib/models/exportar.dart`, con `zipSinCompresion`) con `00 Resumen del grupo`
+  (`xlsxGrupo`/`csvGrupo`) y un archivo por clase con pases en los meses elegidos (`xlsxRegistro`/`csvRegistro`,
+  título "Grupo · Materia" y `profeYSalon`). Cada archivo se llama como la materia; lleva " - Profe" solo si
+  otro profe da la misma materia al grupo (sin distinguir mayúsculas ni acentos), y un nombre repetido
+  recibe " (2)". El .zip se llama como `nombreArchivo` (grupo + periodo).
 - **Actualizaciones del APK:** el APK se publica en GitHub Releases como `PaseLista.apk` con
   `scripts/publicar-apk.sh` (ver README, "Publicar una versión"). `config/app` dice cuál es la última:
   si el `+N` de `pubspec.yaml` de este APK es menor que `buildActual`, cada inicio muestra la tarjeta

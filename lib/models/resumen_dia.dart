@@ -107,3 +107,42 @@ List<ClaseDelDia> listarDelDia(
       if ((grupoId == null || c.clase.grupoId == grupoId) && pasa(c)) c,
   ]..sort((a, b) => llave(a).compareTo(llave(b)));
 }
+
+/// Un grupo en el resumen del día: sus clases con los conteos del día.
+class GrupoDelDia {
+  const GrupoDelDia({
+    required this.grupoId,
+    required this.nombre,
+    required this.clases,
+    required this.resaltadas,
+  });
+  final String grupoId;
+  final String nombre;
+  final List<ClaseDelDia> clases;
+
+  /// Clases que [ResumenDelDia.resaltar] marca (sin pase en un día en que otros sí pasaron lista).
+  final int resaltadas;
+
+  int get total => clases.length;
+  int get conPase => clases.where((c) => c.conPase).length;
+  int get faltas => clases.fold(0, (suma, c) => suma + c.faltas);
+  int get justificadas => clases.fold(0, (suma, c) => suma + c.justificadas);
+}
+
+/// Las clases del [resumen] agrupadas por grupo, por nombre sin distinguir acentos ni mayúsculas.
+/// Solo salen los grupos con alguna clase. [nombresGrupo] es ID → nombre; sin nombre se usa el ID.
+List<GrupoDelDia> gruposDelDia(ResumenDelDia resumen, {Map<String, String> nombresGrupo = const {}}) {
+  final porGrupo = <String, List<ClaseDelDia>>{};
+  for (final c in resumen.clases) {
+    (porGrupo[c.clase.grupoId] ??= []).add(c);
+  }
+  return [
+    for (final MapEntry(key: id, value: clases) in porGrupo.entries)
+      GrupoDelDia(
+        grupoId: id,
+        nombre: nombresGrupo[id] ?? id,
+        clases: clases,
+        resaltadas: clases.where(resumen.resaltar).length,
+      ),
+  ]..sort((a, b) => '${sinAcentos(a.nombre)}\n${a.grupoId}'.compareTo('${sinAcentos(b.nombre)}\n${b.grupoId}'));
+}

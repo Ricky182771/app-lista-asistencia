@@ -1,18 +1,21 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import '../models/clase.dart';
-import '../models/grupo.dart' show sinAcentos;
 import '../models/pase.dart';
 import '../models/resumen_dia.dart';
 import '../services/pases.dart';
+import 'descargar_grupo.dart';
 import 'pase_mensual.dart';
 
 /// Primera pestaña del admin: qué clases ya pasaron lista en un día (hoy por omisión) y cuáles no,
-/// con las faltas de cada pase. Solo lee. Las clases, los grupos y los usuarios los escucha
-/// `AdminHome`; los pases del día los escucha esta pantalla, porque cambian con la fecha.
+/// con las faltas de cada pase. Primero una tarjeta por grupo; al tocarla, las clases de ese grupo
+/// (un estado de esta pantalla, no otra ruta: comparte la fecha y la escucha de los pases). Solo lee.
+/// Las clases, los grupos y los usuarios los escucha `AdminHome`; los pases del día los escucha esta
+/// pantalla, porque cambian con la fecha.
 class ResumenDia extends StatefulWidget {
   const ResumenDia({
     super.key,
@@ -35,8 +38,11 @@ class _ResumenDiaState extends State<ResumenDia> {
   String _fecha = fechaLocal(DateTime.now());
   FiltroDia _filtro = FiltroDia.todas;
 
-  /// Grupo elegido para filtrar; `null` = todos.
+  /// Grupo abierto (sus clases); `null` = la lista de grupos.
   String? _grupoId;
+
+  /// Grupo cuyo .zip se está armando.
+  String? _descargando;
   QuerySnapshot<Map<String, dynamic>>? _pases;
   Object? _errorPases;
   StreamSubscription<void>? _sub;
@@ -86,12 +92,63 @@ class _ResumenDiaState extends State<ResumenDia> {
       ? MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(marcadoEn.toDate()))
       : '';
 
+  /// Arma el .zip del grupo; mientras tanto, todos los botones de descarga quedan deshabilitados.
+  Future<void> _descargar(
+    QueryDocumentSnapshot<Map<String, dynamic>> grupo,
+    String nombre,
+    List<Clase> clases,
+    Map<String, String> nombresProfe,
+  ) async {
+    setState(() => _descargando = grupo.id);
+    try {
+      await descargarZipDelGrupo(
+        context,
+        grupo: grupo,
+        nombreGrupo: nombre,
+        clases: [
+          for (final c in clases)
+            if (c.grupoId == grupo.id) c,
+        ],
+        nombresProfe: nombresProfe,
+      );
+    } finally {
+      if (mounted) setState(() => _descargando = null);
+    }
+  }
+
+  /// El ícono de descarga de la tarjeta del grupo y de la barra del grupo abierto.
+  Widget _botonDescarga(String grupoId, String nombre, List<Clase> clases, Map<String, String> nombresProfe) {
+    final grupo = widget.grupos?.docs.where((g) => g.id == grupoId).firstOrNull;
+    return IconButton(
+      tooltip: 'Descargar asistencias del grupo (.zip)',
+      onPressed: grupo == null || _descargando != null ? null : () => _descargar(grupo, nombre, clases, nombresProfe),
+      icon: _descargando == grupoId
+          ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+          : const Icon(Icons.file_download_outlined),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final error = widget.errorClases ?? _errorPases;
     final clasesSnap = widget.clases;
     final pasesSnap = _pases;
     final hoy = fechaLocal(DateTime.now());
+    final nombresGrupo = {
+      for (final d in [...?widget.grupos?.docs]) d.id: '${d.data()['nombre'] ?? d.id}',
+    };
+    final nombresProfe = {
+      for (final d in [...?widget.usuarios?.docs])
+        if ('${d.data()['nombre'] ?? ''}'.trim().isNotEmpty) d.id: '${d.data()['nombre']}'.trim(),
+    };
+    final clases = [
+      for (final d in [...?clasesSnap?.docs]) ?claseDe(d.id, d.data()),
+    ];
+    // Si al grupo abierto ya no le quedan clases (se borraron), se regresa a la lista de grupos.
+    final abierto = _grupoId != null && (clasesSnap == null || clases.any((c) => c.grupoId == _grupoId))
+        ? _grupoId
+        : null;
+    final nombreAbierto = nombresGrupo[abierto] ?? abierto ?? '';
 
     final cabecera = Wrap(
       spacing: 8,
@@ -115,54 +172,90 @@ class _ResumenDiaState extends State<ResumenDia> {
         Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
       ];
     } else {
-      cuerpo = _contenido(context, clasesSnap, pasesSnap);
+      final resumen = resumenDelDia(clases, [for (final d in pasesSnap.docs) d.data()]);
+      cuerpo = [
+        if (pasesSnap.metadata.isFromCache || clasesSnap.metadata.isFromCache)
+          const ListTile(
+            leading: Icon(Icons.cloud_off),
+            title: Text('Sin conexión: puede faltar información reciente'),
+          ),
+        ...abierto == null
+            ? _grupos(context, resumen, clases, nombresGrupo, nombresProfe)
+            : _clasesDelGrupo(context, resumen, abierto, nombresGrupo, nombresProfe),
+      ];
     }
 
-    return ListView(
-      key: const PageStorageKey('resumen'),
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [cabecera, const SizedBox(height: 8), ...cuerpo],
+    return PopScope(
+      // El botón atrás de Android regresa a la lista de grupos en vez de salir.
+      canPop: abierto == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) setState(() => _grupoId = null);
+      },
+      child: LayoutBuilder(
+        builder: (context, medidas) => ListView(
+          // Una llave por nivel: al entrar a un grupo empieza arriba y al regresar se recupera el scroll.
+          key: PageStorageKey(abierto == null ? 'resumen' : 'resumen-grupo:$abierto'),
+          // En pantallas anchas, el contenido a lo más de 720 px y centrado.
+          padding: EdgeInsets.fromLTRB(
+            max(16, (medidas.maxWidth - 720) / 2),
+            8,
+            max(16, (medidas.maxWidth - 720) / 2),
+            24,
+          ),
+          children: [
+            if (abierto != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Regresar a los grupos',
+                      icon: const BackButtonIcon(),
+                      onPressed: () => setState(() => _grupoId = null),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        nombreAbierto,
+                        style: Theme.of(context).textTheme.titleLarge,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    _botonDescarga(abierto, nombreAbierto, clases, nombresProfe),
+                  ],
+                ),
+              ),
+            cabecera,
+            const SizedBox(height: 8),
+            ...cuerpo,
+          ],
+        ),
+      ),
     );
   }
 
-  List<Widget> _contenido(
+  Widget _notaHorarios(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Text(
+      'La app no guarda horarios: una clase sin pase puede simplemente no haber tenido '
+      'clase ese día.',
+      style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+    ),
+  );
+
+  /// Nivel 1: el resumen de la escuela y una tarjeta por grupo con clases.
+  List<Widget> _grupos(
     BuildContext context,
-    QuerySnapshot<Map<String, dynamic>> clasesSnap,
-    QuerySnapshot<Map<String, dynamic>> pasesSnap,
+    ResumenDelDia resumen,
+    List<Clase> clases,
+    Map<String, String> nombresGrupo,
+    Map<String, String> nombresProfe,
   ) {
-    final nombresGrupo = {
-      for (final d in [...?widget.grupos?.docs]) d.id: '${d.data()['nombre'] ?? d.id}',
-    };
-    final nombresProfe = {
-      for (final d in [...?widget.usuarios?.docs])
-        if ('${d.data()['nombre'] ?? ''}'.trim().isNotEmpty) d.id: '${d.data()['nombre']}'.trim(),
-    };
-    final resumen = resumenDelDia(
-      [for (final d in clasesSnap.docs) ?claseDe(d.id, d.data())],
-      [for (final d in pasesSnap.docs) d.data()],
-    );
-    final grupos = nombresGrupo.entries.toList()
-      ..sort((a, b) => sinAcentos(a.value).compareTo(sinAcentos(b.value)));
-    // Si el grupo elegido se borró mientras tanto, se vuelve a mostrar todo.
-    final grupoElegido = grupos.any((g) => g.key == _grupoId) ? _grupoId : null;
-    final lista = listarDelDia(
-      resumen,
-      filtro: _filtro,
-      grupoId: grupoElegido,
-      nombresGrupo: nombresGrupo,
-      nombresProfe: nombresProfe,
-    );
     final colores = Theme.of(context).colorScheme;
     final textos = Theme.of(context).textTheme;
     final sinPase = resumen.profesSinPase;
-    String profeDe(Clase c) => nombresProfe[c.profesorUid] ?? c.profesorNombre;
 
     return [
-      if (pasesSnap.metadata.isFromCache || clasesSnap.metadata.isFromCache)
-        const ListTile(
-          leading: Icon(Icons.cloud_off),
-          title: Text('Sin conexión: puede faltar información reciente'),
-        ),
       if (resumen.total == 0)
         const ListTile(
           leading: Icon(Icons.class_outlined),
@@ -213,41 +306,77 @@ class _ResumenDiaState extends State<ResumenDia> {
                 ),
             ],
           ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Text(
-            'La app no guarda horarios: una clase sin pase puede simplemente no haber tenido '
-            'clase ese día.',
-            style: textos.bodySmall?.copyWith(color: colores.onSurfaceVariant),
-          ),
-        ),
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            for (final f in FiltroDia.values)
-              ChoiceChip(
-                label: Text(f.etiqueta),
-                selected: _filtro == f,
-                onSelected: (_) => setState(() => _filtro = f),
+        _notaHorarios(context),
+        for (final g in gruposDelDia(resumen, nombresGrupo: nombresGrupo))
+          Card(
+            margin: const EdgeInsets.only(top: 8),
+            child: ListTile(
+              leading: g.resaltadas > 0
+                  ? Icon(Icons.warning_amber_rounded, color: colores.error)
+                  : g.conPase == g.total
+                      ? Icon(Icons.check_circle_outline, color: colores.primary)
+                      : const Icon(Icons.radio_button_unchecked),
+              title: Text(g.nombre),
+              subtitle: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '${g.conPase} de ${g.total} clases con pase · Faltas: ${g.faltas}'),
+                    if (g.resaltadas > 0)
+                      TextSpan(
+                        text: ' · ${g.resaltadas} sin pase',
+                        style: TextStyle(color: colores.error),
+                      ),
+                  ],
+                ),
               ),
-            DropdownButton<String?>(
-              value: grupoElegido,
-              onChanged: (g) => setState(() => _grupoId = g),
-              items: [
-                const DropdownMenuItem<String?>(value: null, child: Text('Todos los grupos')),
-                for (final g in grupos) DropdownMenuItem<String?>(value: g.key, child: Text(g.value)),
-              ],
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [_botonDescarga(g.grupoId, g.nombre, clases, nombresProfe), const Icon(Icons.chevron_right)],
+              ),
+              onTap: () => setState(() => _grupoId = g.grupoId),
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        if (lista.isEmpty)
-          const ListTile(title: Text('Ninguna clase coincide con el filtro.'))
-        else
-          for (final c in lista) _fila(context, c, resumen, nombresGrupo, profeDe(c.clase)),
+          ),
       ],
+    ];
+  }
+
+  /// Nivel 2: las clases del grupo abierto, con los filtros.
+  List<Widget> _clasesDelGrupo(
+    BuildContext context,
+    ResumenDelDia resumen,
+    String grupoId,
+    Map<String, String> nombresGrupo,
+    Map<String, String> nombresProfe,
+  ) {
+    final g = gruposDelDia(resumen, nombresGrupo: nombresGrupo).firstWhere((g) => g.grupoId == grupoId);
+    final lista = listarDelDia(
+      resumen,
+      filtro: _filtro,
+      grupoId: grupoId,
+      nombresGrupo: nombresGrupo,
+      nombresProfe: nombresProfe,
+    );
+    String profeDe(Clase c) => nombresProfe[c.profesorUid] ?? c.profesorNombre;
+    return [
+      Text(
+        '${g.conPase} de ${g.total} clases con pase · Faltas sin justificar: ${g.faltas}'
+        ' · Justificadas: ${g.justificadas}',
+        style: Theme.of(context).textTheme.titleSmall,
+      ),
+      _notaHorarios(context),
+      Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          for (final f in FiltroDia.values)
+            ChoiceChip(label: Text(f.etiqueta), selected: _filtro == f, onSelected: (_) => setState(() => _filtro = f)),
+        ],
+      ),
+      const SizedBox(height: 8),
+      if (lista.isEmpty)
+        const ListTile(title: Text('Ninguna clase coincide con el filtro.'))
+      else
+        for (final c in lista) _fila(context, c, resumen, nombresGrupo, profeDe(c.clase)),
     ];
   }
 
@@ -304,7 +433,7 @@ class _ResumenDiaState extends State<ResumenDia> {
                   : Icons.radio_button_unchecked,
           color: c.conPase ? colores.primary : null,
         ),
-        title: Text('$grupo · ${clase.materia}'),
+        title: Text(clase.materia),
         subtitle: Text(detalle),
         trailing: grupoDoc == null ? null : const Icon(Icons.chevron_right),
         onTap: grupoDoc == null

@@ -12,6 +12,7 @@ import '../models/pase.dart' show dualesDe;
 import '../models/xlsx.dart' show mimeXlsx;
 import '../services/clases.dart';
 import '../services/pases.dart' show pasesDelGrupo;
+import 'descargar_grupo.dart';
 import 'inicio.dart';
 import 'lote_comun.dart' show confirmarLote;
 import 'pase_mensual.dart';
@@ -107,22 +108,7 @@ class _ClasesDelGrupoState extends State<ClasesDelGrupo> {
     void avisar(String m) => avisos.showSnackBar(SnackBar(content: Text(m)));
     setState(() => _exportando = true);
     try {
-      final snap = await pasesDelGrupo(widget.grupoId);
-      final nombres = _nombres;
-      final porClase = <String, Map<String, Map<String, dynamic>>>{};
-      for (final d in snap.docs) {
-        (porClase['${d.data()['claseId']}'] ??= {})['${d.data()['fecha']}'] =
-            Map<String, dynamic>.from(d.data()['estados'] as Map? ?? const {});
-      }
-      final delGrupo = <ClaseDelGrupo>[
-        for (final c in _lista)
-          (
-            materia: c.materia,
-            profesor: nombres[c.profesorUid] ?? c.profesorNombre,
-            salon: c.salon,
-            pases: porClase[c.id] ?? const {},
-          ),
-      ];
+      final delGrupo = clasesConPases(await pasesDelGrupo(widget.grupoId), _lista, _nombres);
       final dias = diasPorMes([for (final c in delGrupo) ...c.pases.keys]);
       if (!mounted) return;
       if (dias.isEmpty) {
@@ -161,6 +147,22 @@ class _ClasesDelGrupoState extends State<ClasesDelGrupo> {
       }
     } catch (e) {
       avisar('No se pudo exportar: $e');
+    } finally {
+      if (mounted) setState(() => _exportando = false);
+    }
+  }
+
+  /// El resumen del grupo y el registro de cada clase en un .zip (`descargarZipDelGrupo`).
+  Future<void> _descargarZip() async {
+    setState(() => _exportando = true);
+    try {
+      await descargarZipDelGrupo(
+        context,
+        grupo: widget.grupo,
+        nombreGrupo: widget.nombreGrupo,
+        clases: _lista,
+        nombresProfe: _nombres,
+      );
     } finally {
       if (mounted) setState(() => _exportando = false);
     }
@@ -276,6 +278,11 @@ class _ClasesDelGrupoState extends State<ClasesDelGrupo> {
               onPressed: cargando || _error != null || _exportando || _lista.isEmpty ? null : _exportar,
               icon: const Icon(Icons.file_download_outlined),
               label: const Text('Exportar asistencia del grupo'),
+            ),
+            OutlinedButton.icon(
+              onPressed: cargando || _error != null || _exportando || _lista.isEmpty ? null : _descargarZip,
+              icon: const Icon(Icons.folder_zip_outlined),
+              label: const Text('Descargar todo (.zip)'),
             ),
           ],
         ),

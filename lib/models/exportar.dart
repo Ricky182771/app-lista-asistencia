@@ -4,6 +4,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'clase.dart' show profeYSalon;
+import 'grupo.dart' show limpiarNombre, sinAcentos;
 import 'pase.dart';
 import 'xlsx.dart';
 
@@ -130,12 +132,14 @@ String nombreArchivo(String titulo, List<String> meses, String extension) {
     [final m] => m,
     _ => '${meses.first} a ${meses.last}',
   };
-  final base = 'PaseLista - ${titulo.replaceAll('·', '-')} - $periodo'
-      .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-  return '$base.$extension';
+  return '${_sanitizar('PaseLista - ${titulo.replaceAll('·', '-')} - $periodo')}.$extension';
 }
+
+/// Sin caracteres que Windows o Android no acepten en un nombre de archivo ni espacios dobles.
+String _sanitizar(String nombre) => nombre
+    .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
 
 // ── CSV ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -350,6 +354,9 @@ typedef ClaseDelGrupo = ({
   Map<String, Map<String, dynamic>> pases,
 });
 
+List<ClaseDelGrupo> _porMateria(List<ClaseDelGrupo> clases) => [...clases]
+  ..sort((a, b) => sinAcentos('${a.materia}\n${a.profesor}').compareTo(sinAcentos('${b.materia}\n${b.profesor}')));
+
 /// Una clase con pases en el periodo elegido.
 class ColumnaClase {
   const ColumnaClase({required this.etiqueta, required this.registro});
@@ -369,9 +376,7 @@ class RegistroGrupo {
     required Set<String> meses,
     this.duales = const {},
   }) {
-    final ordenadas = [...delGrupo]
-      ..sort((a, b) => '${a.materia}\n${a.profesor}'.toLowerCase().compareTo('${b.materia}\n${b.profesor}'.toLowerCase()));
-    for (final c in ordenadas) {
+    for (final c in _porMateria(delGrupo)) {
       final r = Registro(titulo: c.materia, pases: c.pases, alumnos: alumnos, meses: meses, duales: duales);
       if (r.fechas.isEmpty) continue;
       final profe = c.profesor.trim();
@@ -570,4 +575,59 @@ Uint8List xlsxGrupo(RegistroGrupo g) {
     fijarColumnas: 2,
   );
   return crearXlsx([hoja]);
+}
+
+// ── Grupo completo en .zip ───────────────────────────────────────────────────────────────────────
+// Todo el grupo en un solo archivo: el resumen del grupo ([xlsxGrupo]) y el registro de cada clase
+// ([xlsxRegistro]), o lo mismo en .csv.
+
+/// El .zip con "00 Resumen del grupo" y un archivo por clase con pases en [meses] ("Materia", o
+/// "Materia - Profe" si otro profe da la misma materia al grupo); `null` si ninguna clase tiene pases
+/// en esos meses. [nombreGrupo] va en el título de cada archivo y en el nombre del .zip.
+({String nombre, Uint8List bytes})? zipDelGrupo({
+  required String nombreGrupo,
+  required List<dynamic> alumnos,
+  required List<ClaseDelGrupo> delGrupo,
+  required Set<String> meses,
+  required bool xlsx,
+  Set<String> duales = const {},
+}) {
+  final grupo = RegistroGrupo(
+    titulo: '$nombreGrupo · Grupo completo',
+    alumnos: alumnos,
+    delGrupo: delGrupo,
+    meses: meses,
+    duales: duales,
+  );
+  if (grupo.clases.isEmpty) return null;
+  final ext = xlsx ? 'xlsx' : 'csv';
+  String llave(String materia) => sinAcentos(limpiarNombre(materia));
+  final profesPorMateria = <String, Set<String>>{};
+  for (final c in delGrupo) {
+    (profesPorMateria[llave(c.materia)] ??= {}).add(c.profesor.trim());
+  }
+  final archivos = <String, List<int>>{
+    '00 Resumen del grupo.$ext': xlsx ? xlsxGrupo(grupo) : csvGrupoBytes(grupo),
+  };
+  final usados = {for (final n in archivos.keys) n.toLowerCase()};
+  for (final c in _porMateria(delGrupo)) {
+    final r = Registro(
+      titulo: '$nombreGrupo · ${c.materia}',
+      subtitulo: profeYSalon(c.profesor, c.salon),
+      pases: c.pases,
+      alumnos: alumnos,
+      meses: meses,
+      duales: duales,
+    );
+    if (r.fechas.isEmpty) continue;
+    final repetida = profesPorMateria[llave(c.materia)]!.length > 1 && c.profesor.trim().isNotEmpty;
+    final base = _sanitizar(repetida ? '${c.materia} - ${c.profesor}' : c.materia);
+    // Windows no distingue mayúsculas en los nombres: "Física" y "física" chocarían al descomprimir.
+    var nombre = '$base.$ext';
+    for (var n = 2; !usados.add(nombre.toLowerCase()); n++) {
+      nombre = '$base ($n).$ext';
+    }
+    archivos[nombre] = xlsx ? xlsxRegistro(r) : csvRegistroBytes(r);
+  }
+  return (nombre: nombreArchivo(nombreGrupo, grupo.meses, 'zip'), bytes: zipSinCompresion(archivos));
 }

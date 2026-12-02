@@ -103,4 +103,34 @@ void main() {
       expect(ids(listarDelDia(res, nombresProfe: {'u1': 'Óscar', 'u2': 'Ana'})), ['b', 'a']);
     });
   });
+
+  group('gruposDelDia', () {
+    const grupos = {'ia-3a': 'IA 3A', 'ia-3b': 'Álgebra 1'};
+
+    test('cuenta clases, pases, faltas, justificadas y resaltadas por grupo', () {
+      final r = resumenDelDia([mate, fisica, historia], [pase('c1', {'1': 1, '2': 1, '3': 2})]);
+      final g = gruposDelDia(r, nombresGrupo: grupos);
+      final ia3a = g.firstWhere((x) => x.grupoId == 'ia-3a');
+      expect(ia3a.nombre, 'IA 3A');
+      expect(ia3a.total, 2);
+      expect(ia3a.conPase, 1);
+      expect(ia3a.faltas, 2);
+      expect(ia3a.justificadas, 1);
+      expect(ia3a.resaltadas, 1);
+      final ia3b = g.firstWhere((x) => x.grupoId == 'ia-3b');
+      expect((ia3b.total, ia3b.conPase, ia3b.resaltadas), (1, 0, 1));
+    });
+
+    test('un día sin ningún pase no resalta ningún grupo', () {
+      final g = gruposDelDia(resumenDelDia([mate, fisica, historia], []), nombresGrupo: grupos);
+      expect([for (final x in g) x.resaltadas], [0, 0]);
+      expect([for (final x in g) x.conPase], [0, 0]);
+    });
+
+    test('por nombre sin distinguir acentos; sin nombre usa el ID; sin clases no aparece', () {
+      const otra = Clase(id: 'c4', profesorUid: 'u', grupoId: 'b-sin-nombre', materia: 'X', salon: '1');
+      final g = gruposDelDia(resumenDelDia([mate, fisica, otra], []), nombresGrupo: {...grupos, 'vacio': 'AAA'});
+      expect([for (final x in g) x.nombre], ['Álgebra 1', 'b-sin-nombre', 'IA 3A']);
+    });
+  });
 }
