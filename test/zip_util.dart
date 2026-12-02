@@ -7,11 +7,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:app_lista_asistencia/models/xlsx.dart';
 
-/// Lee un ZIP sin compresión: nombre → contenido. Revisa firmas, CRC y que el directorio central
-/// apunte a cada entrada.
-Map<String, String> leerZip(Uint8List zip) {
+/// Lee un ZIP sin compresión: nombre → contenido como texto. Ver [leerZipBytes].
+Map<String, String> leerZip(Uint8List zip) => leerZipBytes(zip).map((k, v) => MapEntry(k, utf8.decode(v)));
+
+/// Lee un ZIP sin compresión: nombre → contenido, en orden. Revisa firmas, CRC y que el directorio
+/// central apunte a cada entrada.
+Map<String, Uint8List> leerZipBytes(Uint8List zip) {
   final d = ByteData.sublistView(zip);
-  final archivos = <String, String>{};
+  final archivos = <String, Uint8List>{};
   final offsets = <int>[];
   var i = 0;
   while (d.getUint32(i, Endian.little) == 0x04034b50) {
@@ -22,7 +25,7 @@ Map<String, String> leerZip(Uint8List zip) {
     final nombre = utf8.decode(zip.sublist(i + 30, i + 30 + largoNombre));
     final datos = zip.sublist(i + 30 + largoNombre, i + 30 + largoNombre + tam);
     expect(crc32(datos), crc, reason: nombre);
-    archivos[nombre] = utf8.decode(datos);
+    archivos[nombre] = datos;
     offsets.add(i);
     i += 30 + largoNombre + tam;
   }
