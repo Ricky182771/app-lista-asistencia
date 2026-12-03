@@ -21,6 +21,13 @@ service cloud.firestore {
       return fechaTs(fecha) <= request.time
           && fechaTs(fecha) >= request.time.date() - duration.value(29, 'd');
     }
+    // Suplencias: true si la fecha es hoy. Con el mismo día de margen que editable(): la fecha local
+    // de México va detrás de UTC, así que se acepta ayer contra la fecha UTC, nunca antes ni futura.
+    function esHoy(fecha) {
+      return fechaTs(fecha) <= request.time
+          && fechaTs(fecha) >= request.time.date() - duration.value(1, 'd');
+    }
+    function suplente() { return isRole('admin') || isRole('orden'); }
 
     match /invitaciones/{email} {
       allow read: if signedIn() && (correo() == email || isRole('admin'));
@@ -83,6 +90,28 @@ service cloud.firestore {
       allow update: if isRole('profesor')
         && resource.data.profesorUid == request.auth.uid
         && editable(resource.data.fecha)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['estados', 'enviadoEn', 'editadoEn']);
+      // Suplencia: admin u orden pasan lista de hoy de cualquier clase. El pase queda a nombre del
+      // titular (profesorUid de la clase, que lo ve y corrige como suyo) y lleva quién lo pasó. Un
+      // set() sobre un pase que ya existe cuenta como update y cae en la regla de abajo, así que el
+      // suplente no reemplaza el pase del titular ni el de otro suplente.
+      allow create: if suplente()
+        && request.resource.data.keys().hasOnly(['claseId', 'grupoId', 'profesorUid', 'materia', 'salon',
+             'fecha', 'marcadoEn', 'enviadoEn', 'estados', 'suplenteUid', 'suplenteNombre'])
+        && request.resource.data.suplenteUid == request.auth.uid
+        && request.resource.data.suplenteNombre is string
+        && request.resource.data.suplenteNombre.size() >= 1
+        && request.resource.data.suplenteNombre.size() <= 100
+        && request.resource.data.estados is map
+        && esHoy(request.resource.data.fecha)
+        && request.resource.data.profesorUid == clase(request.resource.data.claseId).profesorUid
+        && request.resource.data.grupoId == clase(request.resource.data.claseId).grupoId
+        && pid == request.resource.data.claseId + '_' + request.resource.data.fecha;
+      // El suplente corrige su propio pase solo el mismo día, y solo estados y marcas de tiempo.
+      allow update: if suplente()
+        && resource.data.get('suplenteUid', null) == request.auth.uid
+        && esHoy(resource.data.fecha)
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly(['estados', 'enviadoEn', 'editadoEn']);
       // Reasignar una clase a otro profe (Herramientas del admin): el admin solo puede cambiar el

@@ -38,8 +38,8 @@ Para correr la web en otro puerto no uses el 8080: es del emulador de Firestore.
 | Rol | Valor en `rol` | Qué hace |
 | --- | --- | --- |
 | Profesor | `profesor` | Pasa lista de sus clases y edita pases de los últimos 28 días |
-| Encargado de orden | `orden` | Ve ausentes por grupo y copia un mensaje para el grupo de padres; consulta la vista mensual de cualquier clase y la exporta; activa o quita el modo dual de un alumno. Fuera de eso solo lee |
-| Administrativo | `admin` | Sube listas en CSV, da de alta clases, renombra o elimina grupos e invita usuarios; consulta la vista mensual de cualquier clase y la exporta (sin editar pases) |
+| Encargado de orden | `orden` | Ve ausentes por grupo y copia un mensaje para el grupo de padres; consulta la vista mensual de cualquier clase y la exporta; activa o quita el modo dual de un alumno; pasa lista de hoy de cualquier clase como suplente. Fuera de eso solo lee |
+| Administrativo | `admin` | Sube listas en CSV, da de alta clases, renombra o elimina grupos e invita usuarios; consulta la vista mensual de cualquier clase y la exporta (sin editar pases); pasa lista de hoy de cualquier clase como suplente |
 
 Los alumnos no usan la app. Entra solo quien tiene invitación: el admin crea `invitaciones/{correo}` y,
 en el primer inicio de sesión, la app crea `usuarios/{uid}` con el rol de la invitación. El primer
@@ -54,7 +54,8 @@ grupos/{grupoId}             nombre, profesores: [uid], alumnos: [{num, nombre, 
 clases/{id generado}         profesorUid, profesorNombre, grupoId, materia, salon (el de siempre)
 pases/{claseId}_{fecha}      claseId, grupoId, profesorUid, materia, salon (el real de ese día),
                              fecha "AAAA-MM-DD", marcadoEn, enviadoEn, editadoEn,
-                             estados: { "<N.L>": 0 | 1 | 2 | 3 }
+                             estados: { "<N.L>": 0 | 1 | 2 | 3 },
+                             suplenteUid, suplenteNombre      // solo si lo pasó un suplente
 config/app                   versionActual, buildActual, buildMinimo (opcional), urlApk
 ```
 
@@ -118,6 +119,24 @@ config/app                   versionActual, buildActual, buildMinimo (opcional),
   enviado sin internet desde otro dispositivo (otra hora en `marcadoEn`) se rechaza al sincronizar y el
   original queda intacto.
 - El profe puede **crear o editar** pases de hoy y de los **últimos 28 días**, nunca de fechas futuras.
+- **Suplencias:** admin y orden pasan lista de **hoy** de cualquier clase (el rol `profesor` no). El pase
+  sigue a nombre del titular (`profesorUid` = el de la clase), así que el titular lo ve y lo corrige como
+  suyo, y lleva `suplenteUid` + `suplenteNombre` (copiado de `usuarios/{uid}` del suplente con `miNombre()`,
+  de la caché, porque orden no lee `usuarios`). Mismo ID `{claseId}_{fecha}`, mismos `estadosIniciales`,
+  mismo ciclo y sin `await`, como el pase del profe. Entradas (`abrirSuplencia` en `pase_dia.dart`, con
+  diálogo de confirmación): el ícono "Pasar lista como suplente" de cada clase en el nivel 2 del Resumen
+  (solo si la fecha es hoy) y en la pantalla del grupo (admin), y en la barra del detalle del grupo (orden,
+  solo hoy; elige la clase si hay varias). `PaseDia(suplente: …)` muestra el banner, fija la fecha en hoy y
+  consulta el pase sin `profesorUid`; si el pase de hoy lo pasó otra persona queda en solo lectura con
+  "Ya pasó lista Prof. X a las 8:05" (`avisoPaseAjeno`); el suyo lo edita ese mismo día. Lógica pura en
+  `lib/models/suplencia.dart`. **Reglas:** `create` para admin/orden con `suplenteUid` propio, nombre de 1
+  a 100, profe y grupo de la clase, ID correcto, `esHoy(fecha)` (hoy con un día de margen contra UTC, como
+  `editable()`) y `keys().hasOnly`; `update` solo de su propio pase, de hoy y solo `estados`/`enviadoEn`/
+  `editadoEn`. Un `set()` sobre un pase existente cuenta como update, así que el suplente no reemplaza el
+  del titular y el titular (sin conexión) no reemplaza el del suplente: gana el primero que sincroniza. El
+  titular edita el del suplente con su regla de siempre y `suplenteUid`/`suplenteNombre` se conservan. Se
+  ve en el Resumen ("Suplente: NOMBRE") y en la cabecera de la vista mensual (ícono con tooltip). El
+  mensaje para padres y las exportaciones no cambian.
 - Las consultas deben filtrar igual que las reglas (por ejemplo `where('profesorUid', isEqualTo: uid)`);
   si no, Firestore rechaza la consulta completa.
 

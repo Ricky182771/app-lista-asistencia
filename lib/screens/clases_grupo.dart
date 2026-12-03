@@ -15,6 +15,7 @@ import '../services/pases.dart' show pasesDelGrupo;
 import 'descargar_grupo.dart';
 import 'inicio.dart';
 import 'lote_comun.dart' show confirmarLote;
+import 'pase_dia.dart' show abrirSuplencia;
 import 'pase_mensual.dart';
 
 /// Las clases de un grupo, con su profe y materia, y el alta, la edición y el borrado de clases.
@@ -320,6 +321,17 @@ class _ClasesDelGrupoState extends State<ClasesDelGrupo> {
                         grupo: widget.grupo,
                         titulo: '${widget.nombreGrupo} · ${c.materia}',
                         subtitulo: profeYSalon(nombres[c.profesorUid] ?? c.profesorNombre, c.salon),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Pasar lista como suplente',
+                      icon: const Icon(Icons.how_to_reg_outlined),
+                      onPressed: () => abrirSuplencia(
+                        context,
+                        clase: _clases!.docs.firstWhere((d) => d.id == c.id),
+                        grupo: widget.grupo,
+                        titulo: '${widget.nombreGrupo} · ${c.materia}',
+                        titular: nombres[c.profesorUid] ?? c.profesorNombre,
                       ),
                     ),
                     IconButton(

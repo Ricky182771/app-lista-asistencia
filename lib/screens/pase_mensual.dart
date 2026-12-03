@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../models/exportar.dart';
 import '../models/pase.dart';
+import '../models/suplencia.dart' show suplenteDe;
 import '../models/xlsx.dart';
 import '../services/almacen_local.dart' if (dart.library.js_interop) '../services/almacen_local_web.dart';
 import '../services/pases.dart';
@@ -463,6 +464,8 @@ class _PaseMensualState extends State<PaseMensual> {
               if (!editable) const Tooltip(message: 'Solo lectura', child: Icon(Icons.lock_outline, size: 14)),
               if (pase.metadata.hasPendingWrites)
                 const Tooltip(message: 'Pendiente de enviar', child: Icon(Icons.cloud_upload_outlined, size: 14)),
+              if (suplenteDe(pase.data() as Map<String, dynamic>?) case final s?)
+                Tooltip(message: 'Pasó lista: $s (suplente)', child: const Icon(Icons.swap_horiz, size: 14)),
             ],
           ),
           if (compacto) Tooltip(message: fecha, child: texto) else texto,
