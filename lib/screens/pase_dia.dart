@@ -5,16 +5,32 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../models/pase.dart';
+import '../models/suplencia.dart';
 import '../services/pases.dart';
+import '../services/sesion.dart' show miNombre;
 import 'celda_estado.dart';
 import 'inicio.dart';
 import 'pase_mensual.dart';
 
 /// Pase de lista de una clase en un día: crear (Enviar) o editar (Guardar cambios).
 class PaseDia extends StatefulWidget {
-  const PaseDia({super.key, required this.clase, required this.grupo, required this.titulo});
+  const PaseDia({
+    super.key,
+    required this.clase,
+    required this.grupo,
+    required this.titulo,
+    this.suplente,
+    this.titular = '',
+  });
   final DocumentSnapshot<Map<String, dynamic>> clase, grupo;
   final String titulo;
+
+  /// Modo suplente (admin u orden, ver [abrirSuplencia]): `camposSuplente` de quien pasa lista. Solo
+  /// hoy, y si el pase de hoy lo pasó otra persona se ve en solo lectura.
+  final Map<String, String>? suplente;
+
+  /// Nombre del profe de la clase, para el modo suplente.
+  final String titular;
 
   @override
   State<PaseDia> createState() => _PaseDiaState();
@@ -49,7 +65,8 @@ class _PaseDiaState extends State<PaseDia> {
     _snap = null;
     _error = null;
     _cambios.clear();
-    _sub = paseDelDia(_uid, widget.clase.id, _fecha).listen(
+    // El suplente lee todos los pases: no filtra por profe (y el pase va a nombre del titular).
+    _sub = paseDelDia(widget.suplente == null ? _uid : null, widget.clase.id, _fecha).listen(
       (s) => setState(() => _snap = s),
       onError: (Object e) => setState(() => _error = e),
     );
@@ -130,11 +147,12 @@ class _PaseDiaState extends State<PaseDia> {
       appBar: AppBar(
         title: Text(widget.titulo),
         actions: [
-          IconButton(
-            tooltip: 'Vista mensual',
-            icon: const Icon(Icons.calendar_view_month),
-            onPressed: _abrirMensual,
-          ),
+          if (widget.suplente == null)
+            IconButton(
+              tooltip: 'Vista mensual',
+              icon: const Icon(Icons.calendar_view_month),
+              onPressed: _abrirMensual,
+            ),
         ],
       ),
       body: _error != null
@@ -150,7 +168,22 @@ class _PaseDiaState extends State<PaseDia> {
     final doc = snap.docs.firstOrNull;
     final pase = doc?.data();
     final guardados = _guardados(pase);
-    final editable = esEditable(_fecha, DateTime.now());
+    final hoy = DateTime.now();
+    final suplente = widget.suplente != null;
+    final editable = !suplente
+        ? esEditable(_fecha, hoy)
+        : _fecha == fechaLocal(hoy) && (pase == null || puedeEditarComoSuplente(pase, _uid, _fecha));
+    final marcadoEn = pase?['marcadoEn'];
+    final aviso = suplente
+        ? avisoPaseAjeno(
+            pase,
+            _uid,
+            widget.titular,
+            marcadoEn is Timestamp
+                ? MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(marcadoEn.toDate()))
+                : '',
+          )
+        : null;
     final filas = filasDelPase(alumnos, guardados);
     final campos = pase == null ? const <String, int>{} : camposEditados(guardados, _cambios);
 
@@ -168,6 +201,20 @@ class _PaseDiaState extends State<PaseDia> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (suplente)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              color: Theme.of(context).colorScheme.tertiaryContainer,
+              child: ListTile(
+                dense: compacto,
+                leading: const Icon(Icons.swap_horiz),
+                title: Text(
+                  'Estás pasando lista como suplente de '
+                  '${widget.titular.isEmpty ? 'el profesor de la clase' : 'Prof. ${widget.titular}'}',
+                ),
+                subtitle: aviso == null ? null : Text(aviso),
+              ),
+            ),
           Wrap(
             spacing: compacto ? 8 : 12,
             runSpacing: 8,
@@ -175,7 +222,8 @@ class _PaseDiaState extends State<PaseDia> {
             children: [
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(visualDensity: denso),
-                onPressed: _elegirFecha,
+                // El suplente solo pasa lista de hoy.
+                onPressed: suplente ? null : _elegirFecha,
                 icon: const Icon(Icons.calendar_today, size: 18),
                 label: Text(_fecha),
               ),
@@ -211,11 +259,14 @@ class _PaseDiaState extends State<PaseDia> {
             Text('Salón: ${pase['salon']}'),
           // Sin conexión y sin caché no se sabe si ya hay un pase de este día en otro dispositivo.
           if (pase == null && editable && snap.metadata.isFromCache)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
               child: Text(
-                'Sin conexión: si ya pasaste lista de este día en otro dispositivo, '
-                'espera a tener internet antes de enviar.',
+                suplente
+                    ? 'Sin conexión: si alguien más ya pasó lista de esta clase hoy, se conservará ese '
+                        'pase y no el tuyo.'
+                    : 'Sin conexión: si ya pasaste lista de este día en otro dispositivo, '
+                        'espera a tener internet antes de enviar.',
               ),
             ),
           SizedBox(height: compacto ? 8 : 12),
@@ -306,6 +357,7 @@ class _PaseDiaState extends State<PaseDia> {
       fecha: fecha,
       salon: _salon.text.trim(),
       estados: {...iniciales.cast<String, int>(), ..._cambios},
+      suplente: widget.suplente ?? const {},
     ).catchError((Object e) {
       avisos.showSnackBar(SnackBar(content: Text(mensajeErrorEnvio(e, fecha))));
     });
@@ -317,4 +369,43 @@ class _PaseDiaState extends State<PaseDia> {
         'No se guardaron los cambios del $_fecha');
     setState(_cambios.clear);
   }
+}
+
+/// Admin u orden: confirma y abre el pase de hoy de [clase] como suplente. El pase queda a nombre del
+/// titular y con el nombre de quien lo pasó (`camposSuplente`). [titulo] es "Grupo · Materia".
+Future<void> abrirSuplencia(
+  BuildContext context, {
+  required DocumentSnapshot<Map<String, dynamic>> clase,
+  required DocumentSnapshot<Map<String, dynamic>> grupo,
+  required String titulo,
+  required String titular,
+}) async {
+  final de = titular.isEmpty ? 'el profesor de la clase' : 'Prof. $titular';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Pasar lista como suplente'),
+      content: Text('Vas a pasar lista de $titulo como suplente de $de. Quedará registrado a tu nombre.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancelar')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Pasar lista')),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final nombre = await miNombre();
+  final user = FirebaseAuth.instance.currentUser!;
+  if (!context.mounted) return;
+  Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => PaseDia(
+        clase: clase,
+        grupo: grupo,
+        titulo: titulo,
+        suplente: camposSuplente(user.uid, nombre, user.email ?? ''),
+        titular: titular,
+      ),
+    ),
+  );
 }

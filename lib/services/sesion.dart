@@ -170,6 +170,21 @@ Stream<Map<String, dynamic>?> escucharUsuario(User user) async* {
   }
 }
 
+/// Nombre de quien tiene la sesión para `pases.suplenteNombre`. De la caché: [escucharUsuario] tiene
+/// escuchado `usuarios/{uid}` mientras hay sesión, así que responde al instante y sin internet. Si por
+/// algo no está, el nombre de la cuenta de Google.
+Future<String> miNombre() async {
+  final user = FirebaseAuth.instance.currentUser!;
+  try {
+    final doc = await _db.doc('usuarios/${user.uid}').get(const GetOptions(source: Source.cache));
+    final nombre = '${doc.data()?['nombre'] ?? ''}'.trim();
+    if (nombre.isNotEmpty) return nombre;
+  } on FirebaseException {
+    // No está en la caché: sigue con el de Google.
+  }
+  return user.displayName ?? '';
+}
+
 /// Sin `await` a propósito: sin internet el Future no se completa (ver CLAUDE.md).
 /// Lo pendiente se ve con `metadata.hasPendingWrites` en [invitaciones].
 Future<void> invitar(String correo, Rol rol) =>

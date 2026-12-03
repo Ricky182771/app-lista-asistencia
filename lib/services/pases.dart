@@ -13,14 +13,9 @@ Stream<QuerySnapshot<Map<String, dynamic>>> gruposDe(String uid) =>
     _db.collection('grupos').where('profesores', arrayContains: uid).snapshots();
 
 /// Consulta y no `pases/{paseId}`: las reglas niegan leer un pase que todavía no existe (ver CLAUDE.md).
-/// Devuelve cero o un documento.
-Stream<QuerySnapshot<Map<String, dynamic>>> paseDelDia(String uid, String claseId, String fecha) =>
-    _db
-        .collection('pases')
-        .where('profesorUid', isEqualTo: uid)
-        .where('claseId', isEqualTo: claseId)
-        .where('fecha', isEqualTo: fecha)
-        .snapshots(includeMetadataChanges: true);
+/// Devuelve cero o un documento. [uid] como en [pasesDelMes]: el suplente (admin u orden) pasa `null`.
+Stream<QuerySnapshot<Map<String, dynamic>>> paseDelDia(String? uid, String claseId, String fecha) =>
+    _pasesDeLaClase(uid, claseId).where('fecha', isEqualTo: fecha).snapshots(includeMetadataChanges: true);
 
 /// Pases de una clase. [uid] = el profe: sus consultas deben filtrar por `profesorUid` como las
 /// reglas. Admin y orden pasan `null`: las reglas los dejan leer todos los pases.
@@ -65,12 +60,14 @@ Stream<QuerySnapshot<Map<String, dynamic>>> pasesDeLaFecha(String fecha) =>
 
 /// Sin `await` a propósito: sin internet el Future no se completa (ver CLAUDE.md).
 /// [clase] es `clases/{claseId}`; el salón se fija aquí y las reglas ya no dejan cambiarlo.
+/// [suplente]: `camposSuplente` si lo pasa un suplente; el pase sigue a nombre del titular.
 Future<void> enviarPase({
   required String claseId,
   required Map<String, dynamic> clase,
   required String fecha,
   required String salon,
   required Map<String, int> estados,
+  Map<String, String> suplente = const {},
 }) =>
     _db.doc('pases/${paseId(claseId, fecha)}').set({
       'claseId': claseId,
@@ -84,6 +81,7 @@ Future<void> enviarPase({
       'marcadoEn': Timestamp.now(),
       'enviadoEn': FieldValue.serverTimestamp(),
       'estados': estados,
+      ...suplente,
     });
 
 /// Un solo `update()` con lo que cambió; no toca `marcadoEn`. Sin `await` (ver [enviarPase]).

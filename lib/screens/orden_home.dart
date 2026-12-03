@@ -11,6 +11,7 @@ import '../models/pase.dart';
 import '../services/pases.dart';
 import 'acciones_grupo.dart' show BotonDual;
 import 'inicio.dart';
+import 'pase_dia.dart' show abrirSuplencia;
 import 'pase_mensual.dart';
 
 typedef _Snap = QuerySnapshot<Map<String, dynamic>>;
@@ -216,6 +217,13 @@ class _GrupoDetalle extends StatelessWidget {
           appBar: AppBar(
             title: Text('Grupo $nombre · $fecha'),
             actions: [
+              // Suplencia: solo de hoy (las reglas no dejan pasar lista de otro día como suplente).
+              if (fecha == fechaLocal(DateTime.now()))
+                IconButton(
+                  tooltip: 'Pasar lista como suplente',
+                  icon: const Icon(Icons.how_to_reg_outlined),
+                  onPressed: grupo == null ? null : () => _suplir(context, grupo, nombre),
+                ),
               IconButton(
                 tooltip: 'Vista mensual',
                 icon: const Icon(Icons.calendar_view_month),
@@ -269,17 +277,45 @@ class _GrupoDetalle extends StatelessWidget {
     );
   }
 
-  /// Elige la clase del grupo (directo si solo hay una) y abre su vista mensual en el mes de [fecha].
+  /// Abre la vista mensual de una clase del grupo en el mes de [fecha].
   Future<void> _vistaMensual(
     BuildContext context,
     QueryDocumentSnapshot<Map<String, dynamic>> grupo,
     String nombre,
   ) async {
-    String materia(QueryDocumentSnapshot<Map<String, dynamic>> c) => '${c.data()['materia'] ?? ''}';
-    String detalle(QueryDocumentSnapshot<Map<String, dynamic>> c) =>
-        profeYSalon('${c.data()['profesorNombre'] ?? ''}', '${c.data()['salon'] ?? ''}');
+    final elegida = await _elegirClase(context, 'Vista mensual de…');
+    if (elegida == null || !context.mounted) return;
+    abrirConsultaMensual(
+      context,
+      claseId: elegida.id,
+      grupo: grupo,
+      titulo: '$nombre · ${_materia(elegida)}',
+      subtitulo: _detalle(elegida),
+      mes: DateTime.parse(fecha),
+    );
+  }
+
+  /// Pasa lista de hoy de una clase del grupo como suplente.
+  Future<void> _suplir(BuildContext context, QueryDocumentSnapshot<Map<String, dynamic>> grupo, String nombre) async {
+    final elegida = await _elegirClase(context, 'Pasar lista como suplente de…');
+    if (elegida == null || !context.mounted) return;
+    abrirSuplencia(
+      context,
+      clase: elegida,
+      grupo: grupo,
+      titulo: '$nombre · ${_materia(elegida)}',
+      titular: '${elegida.data()['profesorNombre'] ?? ''}',
+    );
+  }
+
+  static String _materia(QueryDocumentSnapshot<Map<String, dynamic>> c) => '${c.data()['materia'] ?? ''}';
+  static String _detalle(QueryDocumentSnapshot<Map<String, dynamic>> c) =>
+      profeYSalon('${c.data()['profesorNombre'] ?? ''}', '${c.data()['salon'] ?? ''}');
+
+  /// Elige una clase del grupo (directo si solo hay una); `null` si no hay o se cancela.
+  Future<QueryDocumentSnapshot<Map<String, dynamic>>?> _elegirClase(BuildContext context, String titulo) async {
     String llave(QueryDocumentSnapshot<Map<String, dynamic>> c) =>
-        '${materia(c).toLowerCase()}\n${detalle(c).toLowerCase()}';
+        '${_materia(c).toLowerCase()}\n${_detalle(c).toLowerCase()}';
     final clases = [
       for (final c in [...?datos.clases?.docs])
         if (c.data()['grupoId'] == grupoId) c,
@@ -288,35 +324,25 @@ class _GrupoDetalle extends StatelessWidget {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Este grupo todavía no tiene clases.')),
       );
-      return;
+      return null;
     }
-    final elegida = clases.length == 1
-        ? clases.single
-        : await showDialog<QueryDocumentSnapshot<Map<String, dynamic>>>(
-            context: context,
-            builder: (context) => SimpleDialog(
-              title: const Text('Vista mensual de…'),
-              children: [
-                for (final c in clases)
-                  SimpleDialogOption(
-                    onPressed: () => Navigator.pop(context, c),
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(materia(c)),
-                      subtitle: Text(detalle(c)),
-                    ),
-                  ),
-              ],
+    if (clases.length == 1) return clases.single;
+    return showDialog<QueryDocumentSnapshot<Map<String, dynamic>>>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(titulo),
+        children: [
+          for (final c in clases)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, c),
+              child: ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(_materia(c)),
+                subtitle: Text(_detalle(c)),
+              ),
             ),
-          );
-    if (elegida == null || !context.mounted) return;
-    abrirConsultaMensual(
-      context,
-      claseId: elegida.id,
-      grupo: grupo,
-      titulo: '$nombre · ${materia(elegida)}',
-      subtitulo: detalle(elegida),
-      mes: DateTime.parse(fecha),
+        ],
+      ),
     );
   }
 

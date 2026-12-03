@@ -366,6 +366,83 @@ describe('pases', () => {
   });
 });
 
+describe('suplencias', () => {
+  const HOY = fecha(0);
+  /** Lo que manda la app de un suplente: el pase de la clase de `profe` a su nombre, más quién lo pasó. */
+  const deSuplente = (uid, f = HOY, extra = {}) => ({
+    ...pase('profe_g1', 'g1', 'profe', f),
+    enviadoEn: serverTimestamp(),
+    suplenteUid: uid,
+    suplenteNombre: `Suplente ${uid}`,
+    ...extra,
+  });
+  const crear = (uid, f = HOY, extra = {}, id = `profe_g1_${f}`) =>
+    setDoc(doc(como(uid), `pases/${id}`), deSuplente(uid, f, extra));
+  const editar = (uid, id, campos = { 'estados.2': 2, editadoEn: serverTimestamp() }) =>
+    updateDoc(doc(como(uid), `pases/${id}`), campos);
+
+  test('admin y orden crean el pase de hoy de una clase ajena', async () => {
+    await assertSucceeds(crear('admin'));
+    await assertSucceeds(setDoc(doc(como('orden'), `pases/profe2_g2_${HOY}`), {
+      ...pase('profe2_g2', 'g2', 'profe2', HOY),
+      suplenteUid: 'orden',
+      suplenteNombre: 'Orden',
+    }));
+  });
+
+  test('se rechaza con datos que no cuadran', async () => {
+    await assertFails(crear('admin', HOY, { suplenteUid: 'orden' }));
+    await assertFails(crear('admin', HOY, { profesorUid: 'profe2' }));
+    await assertFails(crear('admin', HOY, { grupoId: 'g2' }));
+    await assertFails(crear('admin', HOY, {}, `profe_g1_${fecha(-1)}`));
+    await assertFails(crear('admin', HOY, {}, 'x7Kq2'));
+    await assertFails(crear('admin', fecha(-2)));
+    await assertFails(crear('admin', fecha(1)));
+    await assertFails(crear('admin', HOY, { otro: 1 }));
+    await assertFails(crear('admin', HOY, { suplenteNombre: '' }));
+    await assertFails(crear('admin', HOY, { suplenteNombre: 'x'.repeat(101) }));
+    await assertFails(crear('admin', HOY, { suplenteNombre: 7 }));
+  });
+
+  test('el profe no crea pases de suplente de una clase que no es suya', async () => {
+    await assertFails(setDoc(doc(como('profe2'), `pases/profe_g1_${HOY}`), deSuplente('profe2')));
+  });
+
+  test('el suplente edita su pase de hoy, solo estados', async () => {
+    await assertSucceeds(crear('orden'));
+    await assertSucceeds(editar('orden', `profe_g1_${HOY}`));
+    await assertFails(editar('orden', `profe_g1_${HOY}`, { profesorUid: 'profe2' }));
+    await assertFails(editar('orden', `profe_g1_${HOY}`, { suplenteUid: 'admin' }));
+    await assertFails(editar('orden', `profe_g1_${HOY}`, { suplenteNombre: 'Otro' }));
+  });
+
+  test('el suplente no edita uno de días anteriores, del titular ni de otro suplente', async () => {
+    const ayer = fecha(-2);
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), `pases/profe_g1_${ayer}`), deSuplente('orden', ayer)));
+    await assertFails(editar('orden', `profe_g1_${ayer}`));
+    await assertFails(editar('orden', `profe_g1_${HACE_5}`)); // del titular
+    await assertSucceeds(crear('admin'));
+    await assertFails(editar('orden', `profe_g1_${HOY}`)); // de otro suplente
+  });
+
+  test('el titular edita el pase del suplente sin borrar quién lo pasó', async () => {
+    await assertSucceeds(crear('orden'));
+    await assertSucceeds(editar('profe', `profe_g1_${HOY}`));
+    // Un set() del titular (otro dispositivo, sin conexión) quitaría suplenteUid: se rechaza.
+    await assertFails(setDoc(doc(como('profe'), `pases/profe_g1_${HOY}`), pase('profe_g1', 'g1', 'profe', HOY)));
+    const guardado = await getDoc(doc(como('profe'), `pases/profe_g1_${HOY}`));
+    assert.equal(guardado.data().suplenteUid, 'orden');
+    assert.equal(guardado.data().estados[2], 2);
+  });
+
+  test('el pase ya creado por el titular no se reemplaza con un set() del suplente', async () => {
+    await assertSucceeds(setDoc(doc(como('profe'), `pases/profe_g1_${HOY}`), pase('profe_g1', 'g1', 'profe', HOY)));
+    await assertFails(crear('admin'));
+    await assertFails(crear('orden'));
+  });
+});
+
 describe('reasignar una clase a otro profe', () => {
   /** Lo mismo que hace `reasignarClase`: la clase, el grupo y los pases, en un solo batch. */
   const reasignar = (db, pasesIds, nuevo = 'profe2', destinoPases = nuevo) => {

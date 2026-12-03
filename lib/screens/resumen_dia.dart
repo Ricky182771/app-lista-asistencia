@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
 import '../models/clase.dart';
 import '../models/pase.dart';
 import '../models/resumen_dia.dart';
+import '../models/suplencia.dart' show suplenteDe;
 import '../services/pases.dart';
 import 'descargar_grupo.dart';
+import 'pase_dia.dart' show abrirSuplencia;
 import 'pase_mensual.dart';
 
 /// Primera pestaña del admin: qué clases ya pasaron lista en un día (hoy por omisión) y cuáles no,
@@ -412,12 +414,16 @@ class _ResumenDiaState extends State<ResumenDia> {
       profeYSalon(profe, salon),
       if (c.conPase) ...[
         _hora(context, c.pase?['marcadoEn']),
+        if (suplenteDe(c.pase) case final s?) 'Suplente: $s',
         'Faltas: ${c.faltas}',
         if (c.justificadas > 0) 'Justificadas: ${c.justificadas}',
       ] else
         'Sin pase',
     ].where((t) => t.isNotEmpty).join(' · ');
     final grupoDoc = widget.grupos?.docs.where((g) => g.id == clase.grupoId).firstOrNull;
+    final claseDoc = widget.clases?.docs.where((d) => d.id == clase.id).firstOrNull;
+    // Suplencia: solo de hoy (las reglas no dejan pasar lista de otro día como suplente).
+    final suplir = grupoDoc != null && claseDoc != null && _fecha == fechaLocal(DateTime.now());
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: ListTile(
@@ -435,7 +441,26 @@ class _ResumenDiaState extends State<ResumenDia> {
         ),
         title: Text(clase.materia),
         subtitle: Text(detalle),
-        trailing: grupoDoc == null ? null : const Icon(Icons.chevron_right),
+        trailing: grupoDoc == null
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (suplir)
+                    IconButton(
+                      tooltip: 'Pasar lista como suplente',
+                      icon: const Icon(Icons.how_to_reg_outlined),
+                      onPressed: () => abrirSuplencia(
+                        context,
+                        clase: claseDoc,
+                        grupo: grupoDoc,
+                        titulo: '$grupo · ${clase.materia}',
+                        titular: profe,
+                      ),
+                    ),
+                  const Icon(Icons.chevron_right),
+                ],
+              ),
         onTap: grupoDoc == null
             ? null
             : () => abrirConsultaMensual(
